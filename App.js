@@ -38,6 +38,7 @@ const say = (t) => {
   const back = () => { if (wakeActive) setTimeout(() => beep(true), 400); };
   Speech.speak(t, { language: 'en-GB', pitch: 0.8, rate: 0.95, onDone: back, onStopped: back, onError: back });
 };
+let audioHold = false; // website audio (ElevenLabs) is playing, keep the music stream unmuted
 let curSay = null; // id of the website utterance currently being spoken natively
 let enVoice; // cached British male voice identifier (null = use the default)
 const pickVoice = async () => {
@@ -300,7 +301,7 @@ async function nativeCommand(raw) {
 // Android WebView has no SpeechRecognition, so the Jarvis website's microphone never worked in the app.
 // This shim, injected before the page loads, provides it and forwards to the phone's native recogniser.
 const SHIM = `(function(){
-  if (window.__nativeSR) return; window.__nativeSR = true; window.__nativeSay = true;
+  if (window.__nativeSR) return; window.__nativeSR = true; window.__nativeSay = true; window.__nativeAudio = true;
   var live = {}, cnt = 0, cur = null;
   try{ var ss=window.speechSynthesis, os=ss&&ss.speak; if(os){ ss.speak=function(u){ try{ window.ReactNativeWebView.postMessage(JSON.stringify({t:'spoke',text:String(u&&u.text||'')})); }catch(e){} return os.apply(this,arguments); }; } }catch(e){}
 
@@ -450,7 +451,7 @@ export default function App() {
     curSay = id;
     if (beepMuted) beep(false);
     const toWeb = (kind) => { try { web.current && web.current.injectJavaScript('window.__nsEv&&window.__nsEv(' + JSON.stringify(id) + ',' + JSON.stringify(kind) + ');true;'); } catch (e) { /* ignore */ } };
-    const finish = () => { if (curSay !== id) return; curSay = null; toWeb('end'); if (wakeActive) setTimeout(() => { if (!curSay) beep(true); }, 400); };
+    const finish = () => { if (curSay !== id) return; curSay = null; toWeb('end'); if (wakeActive) setTimeout(() => { if (!curSay && !audioHold) beep(true); }, 400); };
     const opts = { language: 'en-GB', pitch: friday ? 1.05 : 0.8, rate: friday ? 1.0 : 0.95, onStart: () => toWeb('start'), onDone: finish, onStopped: finish, onError: finish };
     const v = await pickVoice();
     if (v) opts.voice = v;
@@ -462,6 +463,11 @@ export default function App() {
   const onMessage = async (ev) => {
     let m; try { m = JSON.parse(ev.nativeEvent.data); } catch (e) { return; }
     if (m.t === 'say') { sayWeb(m.id, m.text, !!m.friday); return; }
+    if (m.t === 'audio') {
+      if (m.on) { audioHold = true; if (beepMuted) beep(false); }
+      else { audioHold = false; if (wakeActive) setTimeout(() => { if (!curSay && !audioHold) beep(true); }, 600); }
+      return;
+    }
     if (m.t === 'saystop') { curSay = null; try { Speech.stop(); } catch (e) { /* ignore */ } return; }
     if (m.t === 'cmd') {
       let reply = null;
