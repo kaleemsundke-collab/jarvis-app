@@ -38,6 +38,19 @@ const say = (t) => {
   const back = () => { if (wakeActive) setTimeout(() => beep(true), 400); };
   Speech.speak(t, { language: 'en-GB', pitch: 0.8, rate: 0.95, onDone: back, onStopped: back, onError: back });
 };
+let curSay = null; // id of the website utterance currently being spoken natively
+let enVoice; // cached British male voice identifier (null = use the default)
+const pickVoice = async () => {
+  if (enVoice !== undefined) return enVoice;
+  enVoice = null;
+  try {
+    const vs = await Speech.getAvailableVoicesAsync();
+    const gb = (vs || []).filter((v) => /en[-_]gb/i.test(v.language || ''));
+    const male = gb.find((v) => /gbd|gbb|rjs|male/i.test((v.identifier || '') + ' ' + (v.name || '')));
+    enVoice = (male || gb[0] || {}).identifier || null;
+  } catch (e) { /* keep default */ }
+  return enVoice;
+};
 // Jarvis taking the initiative: ring + notification + spoken alert
 const alertUser = (title, text) => {
   try { Native && Native.alertMe(title, text); } catch (e) { /* ignore */ }
@@ -287,7 +300,7 @@ async function nativeCommand(raw) {
 // Android WebView has no SpeechRecognition, so the Jarvis website's microphone never worked in the app.
 // This shim, injected before the page loads, provides it and forwards to the phone's native recogniser.
 const SHIM = `(function(){
-  if (window.__nativeSR) return; window.__nativeSR = true;
+  if (window.__nativeSR) return; window.__nativeSR = true; window.__nativeSay = true;
   var live = {}, cnt = 0, cur = null;
   try{ var ss=window.speechSynthesis, os=ss&&ss.speak; if(os){ ss.speak=function(u){ try{ window.ReactNativeWebView.postMessage(JSON.stringify({t:'spoke',text:String(u&&u.text||'')})); }catch(e){} return os.apply(this,arguments); }; } }catch(e){}
 
@@ -431,8 +444,25 @@ export default function App() {
     if (wakeOn.current) setTimeout(beginWake, gap.current);
   });
 
+  // Speaks text sent by the website through the phone's own voice. It unmutes the music stream first
+  // (the wake-word listener mutes it), which is why the website's own audio was silent.
+  const sayWeb = async (id, text, friday) => {
+    curSay = id;
+    if (beepMuted) beep(false);
+    const toWeb = (kind) => { try { web.current && web.current.injectJavaScript('window.__nsEv&&window.__nsEv(' + JSON.stringify(id) + ',' + JSON.stringify(kind) + ');true;'); } catch (e) { /* ignore */ } };
+    const finish = () => { if (curSay !== id) return; curSay = null; toWeb('end'); if (wakeActive) setTimeout(() => { if (!curSay) beep(true); }, 400); };
+    const opts = { language: 'en-GB', pitch: friday ? 1.05 : 0.8, rate: friday ? 1.0 : 0.95, onStart: () => toWeb('start'), onDone: finish, onStopped: finish, onError: finish };
+    const v = await pickVoice();
+    if (v) opts.voice = v;
+    try { Speech.stop(); } catch (e) { /* ignore */ }
+    curSay = id;
+    Speech.speak(String(text || '').slice(0, 3900), opts);
+  };
+
   const onMessage = async (ev) => {
     let m; try { m = JSON.parse(ev.nativeEvent.data); } catch (e) { return; }
+    if (m.t === 'say') { sayWeb(m.id, m.text, !!m.friday); return; }
+    if (m.t === 'saystop') { curSay = null; try { Speech.stop(); } catch (e) { /* ignore */ } return; }
     if (m.t === 'cmd') {
       let reply = null;
       try { reply = await nativeCommand(m.text || ''); } catch (e) { reply = 'Something went wrong with that command, sir.'; }
