@@ -450,19 +450,57 @@ export default function App() {
   const sayWeb = async (id, text, friday) => {
     curSay = id;
     if (beepMuted) beep(false);
-    const toWeb = (kind) => { try { web.current && web.current.injectJavaScript('window.__nsEv&&window.__nsEv(' + JSON.stringify(id) + ',' + JSON.stringify(kind) + ');true;'); } catch (e) { /* ignore */ } };
+    const toWeb = (kind, info) => { try { web.current && web.current.injectJavaScript('window.__nsEv&&window.__nsEv(' + JSON.stringify(id) + ',' + JSON.stringify(kind) + ',' + JSON.stringify(info || '') + ');true;'); } catch (e) { /* ignore */ } };
     const finish = () => { if (curSay !== id) return; curSay = null; toWeb('end'); if (wakeActive) setTimeout(() => { if (!curSay && !audioHold) beep(true); }, 400); };
-    const opts = { language: 'en-GB', pitch: friday ? 1.05 : 0.8, rate: friday ? 1.0 : 0.95, onStart: () => toWeb('start'), onDone: finish, onStopped: finish, onError: finish };
+    const body = String(text || '').slice(0, 3900);
+    const base = { language: 'en-GB', pitch: friday ? 1.05 : 0.8, rate: friday ? 1.0 : 0.95 };
     const v = await pickVoice();
-    if (v) opts.voice = v;
-    try { Speech.stop(); } catch (e) { /* ignore */ }
+    let retried = false;
+    const go = (withVoice) => {
+      const opts = Object.assign({}, base, {
+        onStart: () => toWeb('start'),
+        onDone: finish,
+        onStopped: finish,
+        onError: (err) => {
+          // the chosen voice may be missing: retry once with the phone's default voice, then give up and tell the page why
+          if (!retried && curSay === id) { retried = true; toWeb('error', 'voice failed, retrying default: ' + String((err && err.message) || err || '')); go(false); return; }
+          toWeb('error', String((err && err.message) || err || 'speech failed'));
+          finish();
+        },
+      });
+      if (withVoice && v) opts.voice = v;
+      try { Speech.speak(body, opts); } catch (e) { toWeb('error', 'speak threw: ' + String(e && e.message)); finish(); }
+    };
+    if (curSay && curSay !== id) { try { Speech.stop(); } catch (e) { /* ignore */ } }
     curSay = id;
-    Speech.speak(String(text || '').slice(0, 3900), opts);
+    go(true);
   };
+
+  // Built-in voice test: speaks straight from the app, no website involved, and shows what happened.
+  const testVoice = async () => {
+    setStatus('Voice test: starting...');
+    if (beepMuted) beep(false);
+    let n = 0, names = '';
+    try { const vs = await Speech.getAvailableVoicesAsync(); n = (vs || []).length; names = ((vs || []).filter((x) => /en[-_]gb/i.test(x.language || ''))[0] || {}).identifier || 'none'; } catch (e) { names = 'err'; }
+    const picked = await pickVoice();
+    setStatus('Voices: ' + n + ', British: ' + names + ', picked: ' + (picked || 'default') + '. Speaking...');
+    const done = (m) => { setStatus(m); setTimeout(() => setStatus(''), 15000); if (wakeActive) setTimeout(() => { if (!curSay && !audioHold) beep(true); }, 400); };
+    const attempt = (withVoice) => {
+      const o = { language: 'en-GB', pitch: 0.8, rate: 0.95, onStart: () => setStatus('Voice test: SPEAKING' + (withVoice ? ' (British voice)' : ' (default voice)')), onDone: () => done('Voice test finished' + (withVoice ? ' (British voice)' : ' (default voice)') + '. Did you hear it, sir?'), onError: (e) => { if (withVoice) { setStatus('British voice failed (' + String((e && e.message) || e) + '), trying default...'); attempt(false); } else done('Voice test ERROR: ' + String((e && e.message) || e)); } };
+      if (withVoice && picked) o.voice = picked;
+      try { Speech.speak('Voice test, sir. If you can hear this, my voice works.', o); } catch (e) { done('Voice test threw: ' + String(e && e.message)); }
+    };
+    attempt(true);
+  };
+
+  // Old cached website files kept the phone running a stale Jarvis. Clear them once per launch, then reload fresh.
+  const cleared = useRef(false);
+  const CLEAR_JS = '(function(){var p=[];try{if(navigator.serviceWorker)p.push(navigator.serviceWorker.getRegistrations().then(function(r){return Promise.all(r.map(function(x){return x.unregister()}))}))}catch(e){}try{if(window.caches)p.push(caches.keys().then(function(k){return Promise.all(k.map(function(n){return caches.delete(n)}))}))}catch(e){}Promise.all(p).then(function(){window.ReactNativeWebView.postMessage(JSON.stringify({t:"swcleared"}))},function(){window.ReactNativeWebView.postMessage(JSON.stringify({t:"swcleared"}))})})();true;';
 
   const onMessage = async (ev) => {
     let m; try { m = JSON.parse(ev.nativeEvent.data); } catch (e) { return; }
     if (m.t === 'say') { sayWeb(m.id, m.text, !!m.friday); return; }
+    if (m.t === 'swcleared') { if (web.current && !cleared.current) { cleared.current = true; try { web.current.clearCache && web.current.clearCache(true); } catch (e) { /* ignore */ } web.current.reload(); } return; }
     if (m.t === 'audio') {
       if (m.on) { audioHold = true; if (beepMuted) beep(false); }
       else { audioHold = false; if (wakeActive) setTimeout(() => { if (!curSay && !audioHold) beep(true); }, 600); }
@@ -628,6 +666,7 @@ export default function App() {
         style={s.web}
         injectedJavaScriptBeforeContentLoaded={SHIM}
         onMessage={onMessage}
+        onLoadEnd={() => { if (!cleared.current && web.current) web.current.injectJavaScript(CLEAR_JS); }}
         javaScriptEnabled
         androidLayerType="none"
         nestedScrollEnabled
@@ -651,6 +690,9 @@ export default function App() {
       <TouchableOpacity style={[s.btn, s.lite, lite && s.on]} onPress={() => { const n = !lite; setLite(n); if (web.current) web.current.injectJavaScript('window.__setLite&&window.__setLite(' + n + ');true;'); }}>
         <Text style={s.t}>{lite ? 'Smooth: ON' : 'Smooth: OFF'}</Text>
       </TouchableOpacity>
+      <TouchableOpacity style={[s.btn, s.test]} onPress={testVoice}>
+        <Text style={s.t}>Test voice</Text>
+      </TouchableOpacity>
       {status ? <Text style={s.st}>{status}</Text> : null}
     </View>
   );
@@ -662,6 +704,7 @@ const s = StyleSheet.create({
   btn: { position: 'absolute', left: 12, top: 40, backgroundColor: 'rgba(6,20,29,.92)', borderColor: '#1fd6ff', borderWidth: 1, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 14, zIndex: 10 },
   on: { backgroundColor: '#1fd6ff' },
   lite: { top: 86, paddingVertical: 4, paddingHorizontal: 10 },
+  test: { top: 122, paddingVertical: 4, paddingHorizontal: 10 },
   t: { color: '#dff8ff', fontWeight: '600' },
-  st: { position: 'absolute', left: 12, bottom: 12, color: '#9fe9ff', fontSize: 12, backgroundColor: 'rgba(6,20,29,.9)', padding: 6, borderRadius: 8, maxWidth: 260 },
+  st: { position: 'absolute', left: 12, bottom: 12, color: '#9fe9ff', fontSize: 12, backgroundColor: 'rgba(6,20,29,.9)', padding: 6, borderRadius: 8, maxWidth: 340 },
 });
