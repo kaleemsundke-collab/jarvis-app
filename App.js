@@ -31,11 +31,12 @@ function launch(pkg) {
 const WAKE = /\b(jarvis|jarvish|jervis|travis|service)\b/i;
 let beepMuted = false;
 let wakeActive = false;
+let followUntil = 0; // hands-free: after Jarvis speaks, accept a reply for a few seconds without the wake word
 const beep = (mute) => { if (beepMuted === mute) return; beepMuted = mute; try { Native && Native.muteBeep(mute); } catch (e) { /* ignore */ } };
 // The recogniser plays a "ding" every time it restarts. Mute the music stream while only listening, unmute to speak.
 const say = (t) => {
   if (beepMuted) beep(false);
-  const back = () => { if (wakeActive) setTimeout(() => beep(true), 400); };
+  const back = () => { if (wakeActive) { followUntil = Date.now() + 7000; setTimeout(() => beep(true), 400); } };
   Speech.speak(t, { language: 'en-GB', pitch: 0.8, rate: 0.95, onDone: back, onStopped: back, onError: back });
 };
 let audioHold = false; // website audio (ElevenLabs) is playing, keep the music stream unmuted
@@ -478,7 +479,7 @@ export default function App() {
     const w = WAKE.exec(text);
     let cmd = '';
     if (w) cmd = text.slice(w.index + w[0].length).replace(/^[\s,.:!-]+/, '');
-    else if (awaiting.current || pendingSms || pendingReply) cmd = text;
+    else if (awaiting.current || pendingSms || pendingReply || (Date.now() < followUntil && text.trim().length > 2)) cmd = text;
     else return;
     if (!cmd) { awaiting.current = true; setStatus('Yes, sir?'); say('Yes, sir?'); return; }
     awaiting.current = false;
@@ -502,7 +503,7 @@ export default function App() {
     curSay = id;
     if (beepMuted) beep(false);
     const toWeb = (kind, info) => { try { web.current && web.current.injectJavaScript('window.__nsEv&&window.__nsEv(' + JSON.stringify(id) + ',' + JSON.stringify(kind) + ',' + JSON.stringify(info || '') + ');true;'); } catch (e) { /* ignore */ } };
-    const finish = () => { if (curSay !== id) return; curSay = null; toWeb('end'); if (wakeActive) setTimeout(() => { if (!curSay && !audioHold) beep(true); }, 400); };
+    const finish = () => { if (curSay !== id) return; curSay = null; toWeb('end'); if (wakeActive) followUntil = Date.now() + 7000; if (wakeActive) setTimeout(() => { if (!curSay && !audioHold) beep(true); }, 400); };
     const body = String(text || '').slice(0, 3900);
     const base = { language: 'en-GB', pitch: friday ? 1.05 : 0.8, rate: friday ? 1.0 : 0.95 };
     const v = await pickVoice();
