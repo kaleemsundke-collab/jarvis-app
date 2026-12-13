@@ -143,6 +143,28 @@ async function findContact(name) {
 let pendingReply = null; // { name, text, app } reply through a chat app's notification
 let pendingSms = null; // { number, text } waiting for the spoken word "send"
 
+
+// ---- trusted contacts: Jarvis may send WhatsApp / SMS to these people without a tap ----
+let AS = null; try { AS = require('@react-native-async-storage/async-storage').default; } catch (e) { AS = null; }
+const sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
+let trusted = null;
+async function loadTrusted() { if (trusted) return trusted; try { const v = AS && (await AS.getItem('jarvis.trusted')); trusted = v ? JSON.parse(v) : []; } catch (e) { trusted = []; } return trusted; }
+async function saveTrusted() { try { if (AS) await AS.setItem('jarvis.trusted', JSON.stringify(trusted || [])); } catch (e) { /* ignore */ } }
+async function isTrusted(name) { const t = await loadTrusted(); const q = String(name || '').toLowerCase().trim(); return !!q && t.indexOf(q) >= 0; }
+function waNumber(n) { let d = String(n || '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '0') d = d.slice(1); if (d.length === 10) d = '91' + d; return d; }
+async function whatsappTo(c, text, auto) {
+  try { await Linking.openURL('https://wa.me/' + waNumber(c.number) + '?text=' + encodeURIComponent(text)); } catch (e) { return 'I could not open WhatsApp, sir. It may not be installed.'; }
+  if (!auto) return 'The message to ' + c.name + ' is ready in WhatsApp, sir. Tap send. To let me send for you, say approve ' + c.name + ' for auto send.';
+  if (!Native || !Native.accessibilityEnabled()) { try { Native && Native.openAccessibilitySettings(); } catch (e) { /* ignore */ } return 'The message is ready in WhatsApp, sir. Please tap send. Switch Jarvis on in Accessibility so I can send for you next time.'; }
+  await sleep2(3200);
+  for (let i = 0; i < 8; i++) {
+    const r = Native.phoneAction('tap_exact', 'Send');
+    if (r === 'ok') return 'Sent to ' + c.name + ' on WhatsApp, sir: ' + text;
+    await sleep2(900);
+  }
+  return 'I opened the chat with ' + c.name + ' but could not find the Send button, sir. Please tap it.';
+}
+
 const NEED_A11Y = 'Please switch Jarvis on in Accessibility settings, sir. I am opening them now.';
 function phone(kind, arg) {
   if (!Native) return 'My native controls are not available in this build, sir.';
@@ -181,6 +203,34 @@ async function nativeCommand(raw) {
     }
     if (/^(cancel|no|stop|don.?t send)/.test(t)) { pendingSms = null; return 'Cancelled, sir.'; }
   }
+
+  // ---- trusted contacts and WhatsApp by name ----
+  m = /^(?:approve|trust)\s+([a-z][a-z .'-]{1,40}?)(?:\s+(?:for|to|as)\s+(?:auto[- ]?send(?:ing)?|trusted(?: contacts?)?))?$/.exec(t);
+  if (m && !/^(?:call|all)$/.test(m[1])) {
+    const c = await findContact(m[1].trim());
+    if (c.err) return c.err;
+    const tl = await loadTrusted(); const k = c.name.toLowerCase().trim();
+    if (tl.indexOf(k) < 0) { tl.push(k); await saveTrusted(); }
+    return c.name + ' is now on your trusted list, sir. I will message them without asking for a tap.';
+  }
+  m = /^(?:untrust|unapprove|stop auto[- ]?sending to)\s+([a-z][a-z .'-]{1,40})$|^remove\s+([a-z][a-z .'-]{1,40}?)\s+from\s+(?:my\s+)?(?:trusted(?: contacts?)?|auto[- ]?send)$/.exec(t);
+  if (m) {
+    const nm = (m[1] || m[2]).trim(); const c = await findContact(nm); const key = (c.name || nm).toLowerCase().trim();
+    const tl = await loadTrusted(); const i = tl.indexOf(key);
+    if (i < 0) return nm + ' is not on your trusted list, sir.';
+    tl.splice(i, 1); await saveTrusted(); return 'Removed ' + (c.name || nm) + ' from your trusted list, sir.';
+  }
+  if (/^(?:trusted|approved) contacts?$|^who (?:can|do) (?:you|i) (?:auto[- ]?send|trust)(?: to)?$|^list trusted contacts?$/.test(t)) {
+    const tl = await loadTrusted();
+    return tl.length ? 'I may message these people without asking, sir: ' + tl.join(', ') + '.' : 'Your trusted list is empty, sir. Say approve, then a name, for auto send.';
+  }
+  m = /^whatsapp\s+([a-z][a-z .'-]{1,40}?)\s+(?:saying|say|that says|:)\s+(.+)$|^(?:text|message|send (?:a )?message to|send whatsapp to)\s+([a-z][a-z .'-]{1,40}?)\s+on whatsapp\s+(?:saying|say|that says|:)\s+(.+)$/.exec(t);
+  if (m) {
+    const nm = (m[1] || m[3]).trim(); const body = m[2] || m[4];
+    const c = await findContact(nm);
+    if (c.err) return c.err;
+    return await whatsappTo(c, body, await isTrusted(c.name));
+  }
   if (/^(answer|pick up|accept)( the)?( call| phone)?$/.test(t)) {
     if (!Native) return 'My native controls are not available, sir.';
     const r = Native.answerCall();
@@ -215,6 +265,7 @@ async function nativeCommand(raw) {
   if (m) {
     const c = await findContact(m[1].trim());
     if (c.err) return c.err;
+    if (Native && (await isTrusted(c.name))) { const r0 = Native.sendSms(c.number, m[2]); if (r0 === 'ok') return 'Texted ' + c.name + ', sir: ' + m[2]; }
     pendingSms = { number: c.number, text: m[2] };
     return 'I will text ' + c.name + ': ' + m[2] + '. Say send to confirm, or cancel.';
   }

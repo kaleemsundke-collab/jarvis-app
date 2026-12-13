@@ -56,6 +56,16 @@ class JarvisAccessibilityService : AccessibilityService() {
         val r = Rect(); hits[0].getBoundsInScreen(r)
         return if (tapAt(r.exactCenterX(), r.exactCenterY())) "ok" else "failed"
       }
+      "tap_exact" -> {
+        val root = rootInActiveWindow ?: return "no-window"
+        val hits = root.findAccessibilityNodeInfosByText(arg)
+        val n0 = hits?.firstOrNull { !it.isEditable && ((it.contentDescription?.toString() ?: "").equals(arg, true) || (it.text?.toString() ?: "").equals(arg, true)) } ?: return "not-found"
+        var n: AccessibilityNodeInfo? = n0
+        while (n != null && !n.isClickable) n = n.parent
+        if (n != null && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "ok"
+        val r = Rect(); n0.getBoundsInScreen(r)
+        return if (tapAt(r.exactCenterX(), r.exactCenterY())) "ok" else "failed"
+      }
       "type" -> {
         val f = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return "no-field"
         val b = Bundle()

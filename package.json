@@ -19,6 +19,7 @@
     "expo-modules-core": "*",
     "expo-battery": "*",
     "expo-calendar": "*",
-    "expo-contacts": "*"
+    "expo-contacts": "*",
+    "@react-native-async-storage/async-storage": "*"
   }
 }
