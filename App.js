@@ -118,30 +118,43 @@ let ringed = null, wasOffhook = false;
 let lastCaller = null; // { number, name } while a call is ringing
 let contactCache = null;
 const tail10 = (n) => String(n || '').replace(/\D/g, '').slice(-10);
+// Loads every contact once as { name, phoneNumbers:[{number}] } using the new class-based expo-contacts API.
+async function loadContacts() {
+  if (contactCache) return contactCache;
+  let rows;
+  try {
+    rows = await Contacts.Contact.getAllDetails([Contacts.ContactField.FULL_NAME, Contacts.ContactField.GIVEN_NAME, Contacts.ContactField.FAMILY_NAME, Contacts.ContactField.PHONES]);
+  } catch (e1) {
+    const r = await Contacts.getContactsAsync({ fields: [Contacts.Fields.PhoneNumbers], pageSize: 2000 });
+    rows = (r.data || []).map((c) => ({ fullName: c.name, phones: c.phoneNumbers || [] }));
+  }
+  contactCache = (rows || []).map((c) => ({
+    name: c.fullName || [c.givenName, c.familyName].filter(Boolean).join(' '),
+    phoneNumbers: (c.phones || []).filter((p) => p && p.number),
+  })).filter((c) => c.name);
+  return contactCache;
+}
 async function nameForNumber(num) {
   try {
-    if (!contactCache) {
-      const p = await Contacts.getPermissionsAsync();
-      if (!p.granted) return null;
-      const r = await Contacts.getContactsAsync({ fields: [Contacts.Fields.PhoneNumbers], pageSize: 2000 });
-      contactCache = r.data || [];
-    }
+    let p = { granted: true };
+    try { p = await Contacts.getPermissionsAsync(); } catch (e) {}
+    if (!p.granted) return null;
+    const list = await loadContacts();
     const t = tail10(num);
-    const hit = contactCache.find((c) => (c.phoneNumbers || []).some((p) => tail10(p.number) === t));
+    const hit = list.find((c) => c.phoneNumbers.some((p2) => tail10(p2.number) === t));
     return hit ? hit.name : null;
   } catch (e) { return null; }
 }
 async function findContact(name) {
   try {
-    const p = await Contacts.requestPermissionsAsync();
-    if (!p.granted) return { err: 'I need the contacts permission, sir.' };
-    if (!contactCache) {
-      const r0 = await Contacts.getContactsAsync({ fields: [Contacts.Fields.PhoneNumbers], pageSize: 2000 });
-      contactCache = r0.data || [];
-    }
+    try {
+      const p = await Contacts.requestPermissionsAsync();
+      if (!p.granted) return { err: 'I need the contacts permission, sir.' };
+    } catch (e) {}
+    const list = await loadContacts();
     const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
     const q = norm(name);
-    const withNum = contactCache.filter((c) => c.phoneNumbers && c.phoneNumbers.length);
+    const withNum = list.filter((c) => c.phoneNumbers.length);
     let hits = withNum.filter((c) => norm(c.name) === q);
     if (!hits.length) hits = withNum.filter((c) => norm(c.name).startsWith(q));
     if (!hits.length) hits = withNum.filter((c) => q.split(' ').every((w) => norm(c.name).split(' ').indexOf(w) >= 0));
