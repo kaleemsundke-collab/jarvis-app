@@ -135,11 +135,22 @@ async function findContact(name) {
   try {
     const p = await Contacts.requestPermissionsAsync();
     if (!p.granted) return { err: 'I need the contacts permission, sir.' };
-    const r = await Contacts.getContactsAsync({ name, fields: [Contacts.Fields.PhoneNumbers], pageSize: 5 });
-    const hit = (r.data || []).find((c) => c.phoneNumbers && c.phoneNumbers.length);
-    if (!hit) return { err: 'I could not find ' + name + ' in your contacts, sir.' };
+    if (!contactCache) {
+      const r0 = await Contacts.getContactsAsync({ fields: [Contacts.Fields.PhoneNumbers], pageSize: 2000 });
+      contactCache = r0.data || [];
+    }
+    const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    const q = norm(name);
+    const withNum = contactCache.filter((c) => c.phoneNumbers && c.phoneNumbers.length);
+    let hits = withNum.filter((c) => norm(c.name) === q);
+    if (!hits.length) hits = withNum.filter((c) => norm(c.name).startsWith(q));
+    if (!hits.length) hits = withNum.filter((c) => q.split(' ').every((w) => norm(c.name).split(' ').indexOf(w) >= 0));
+    if (!hits.length) return { err: 'I could not find ' + name + ' in your contacts, sir.' };
+    const names = hits.map((c) => c.name).filter((v, i, a2) => a2.indexOf(v) === i);
+    if (names.length > 1) return { err: 'I found several: ' + names.slice(0, 4).join(', ') + '. Which one, sir? Say the full name.' };
+    const hit = hits[0];
     return { name: hit.name, number: hit.phoneNumbers[0].number.replace(/[^\d+]/g, '') };
-  } catch (e) { return { err: 'I could not read your contacts, sir.' }; }
+  } catch (e) { contactCache = null; return { err: 'I could not read your contacts, sir. (' + String(e && e.message ? e.message : e).slice(0, 120) + ')' }; }
 }
 let pendingReply = null; // { name, text, app } reply through a chat app's notification
 let pendingSms = null; // { number, text } waiting for the spoken word "send"
@@ -712,6 +723,17 @@ export default function App() {
   return (
     <View style={s.root}>
       <StatusBar style="light" />
+      <View style={s.bar}>
+        <TouchableOpacity style={[s.btn, wake && s.on]} onPress={toggleWake}>
+          <Text style={s.t}>{wake ? 'Wake word ON' : 'Wake word'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[s.btn, lite && s.on]} onPress={() => { const n = !lite; setLite(n); if (web.current) web.current.injectJavaScript('window.__setLite&&window.__setLite(' + n + ');true;'); }}>
+          <Text style={s.t}>{lite ? 'Smooth: ON' : 'Smooth: OFF'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={s.btn} onPress={testVoice}>
+          <Text style={s.t}>Test voice</Text>
+        </TouchableOpacity>
+      </View>
       <WebView
         ref={web}
         source={{ uri: HOME }}
@@ -736,15 +758,6 @@ export default function App() {
           return true;
         }}
       />
-      <TouchableOpacity style={[s.btn, wake && s.on]} onPress={toggleWake}>
-        <Text style={s.t}>{wake ? 'Wake word ON' : 'Wake word'}</Text>
-      </TouchableOpacity>
-      <TouchableOpacity style={[s.btn, s.lite, lite && s.on]} onPress={() => { const n = !lite; setLite(n); if (web.current) web.current.injectJavaScript('window.__setLite&&window.__setLite(' + n + ');true;'); }}>
-        <Text style={s.t}>{lite ? 'Smooth: ON' : 'Smooth: OFF'}</Text>
-      </TouchableOpacity>
-      <TouchableOpacity style={[s.btn, s.test]} onPress={testVoice}>
-        <Text style={s.t}>Test voice</Text>
-      </TouchableOpacity>
       {status ? <Text style={s.st}>{status}</Text> : null}
     </View>
   );
@@ -753,10 +766,9 @@ export default function App() {
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#02121c', paddingTop: 28 },
   web: { flex: 1, backgroundColor: '#02121c' },
-  btn: { position: 'absolute', left: 12, top: 40, backgroundColor: 'rgba(6,20,29,.92)', borderColor: '#1fd6ff', borderWidth: 1, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 14, zIndex: 10 },
+  bar: { flexDirection: 'row', gap: 8, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#02121c' },
+  btn: { backgroundColor: 'rgba(6,20,29,.92)', borderColor: '#1fd6ff', borderWidth: 1, borderRadius: 999, paddingVertical: 5, paddingHorizontal: 11 },
   on: { backgroundColor: '#1fd6ff' },
-  lite: { top: 86, paddingVertical: 4, paddingHorizontal: 10 },
-  test: { top: 122, paddingVertical: 4, paddingHorizontal: 10 },
-  t: { color: '#dff8ff', fontWeight: '600' },
+  t: { color: '#dff8ff', fontWeight: '600', fontSize: 12 },
   st: { position: 'absolute', left: 12, bottom: 12, color: '#9fe9ff', fontSize: 12, backgroundColor: 'rgba(6,20,29,.9)', padding: 6, borderRadius: 8, maxWidth: 340 },
 });
