@@ -177,10 +177,13 @@ async function whatsappTo(c, text, auto) {
   return 'I opened the chat with ' + c.name + ' but could not find the Send button, sir. Please tap it.';
 }
 
+// Safety stop-list: Jarvis never taps these on its own, even if asked. The owner presses them.
+const DANGER = /\b(pay|payment|pay now|transfer|send money|confirm payment|place order|buy|purchase|checkout|delete|remove account|erase|factory reset|uninstall|format|wipe|withdraw|donate|subscribe|authori[sz]e|approve payment)\b/i;
 const NEED_A11Y = 'Please switch Jarvis on in Accessibility settings, sir. I am opening them now.';
 function phone(kind, arg) {
   if (!Native) return 'My native controls are not available in this build, sir.';
   if (!Native.accessibilityEnabled()) { try { Native.openAccessibilitySettings(); } catch (e) { /* ignore */ } return NEED_A11Y; }
+  if ((kind === 'tap_text' || kind === 'tap_exact') && DANGER.test(String(arg || ''))) return 'I will not tap "' + arg + '" on my own, sir. That one is for you to press yourself.';
   const r = Native.phoneAction(kind, arg || '');
   if (r === 'ok') return 'Done, sir.';
   if (r === 'not-found') return 'I cannot see "' + arg + '" on the screen, sir.';
