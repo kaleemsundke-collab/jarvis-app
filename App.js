@@ -190,6 +190,37 @@ async function whatsappTo(c, text, auto) {
   return 'I opened the chat with ' + c.name + ' but could not find the Send button, sir. Please tap it.';
 }
 
+// ---- Instagram by name: opens the exact chat from a saved username, types the message, then waits for "send" ----
+let igMap = null;
+let pendingIg = null; // { name, user, text }
+async function loadIg() { if (igMap) return igMap; try { const v = AS && (await AS.getItem('jarvis.ig')); igMap = v ? JSON.parse(v) : {}; } catch (e) { igMap = {}; } return igMap; }
+async function saveIg() { try { if (AS) await AS.setItem('jarvis.ig', JSON.stringify(igMap || {})); } catch (e) { /* ignore */ } }
+const igKey = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const igUser = (u) => String(u || '').trim().replace(/^@/, '').replace(/\s+/g, '');
+async function igTap(labels) { for (let i = 0; i < labels.length; i++) { if (Native.phoneAction('tap_exact', labels[i]) === 'ok') return true; } return false; }
+async function instagramTo(name, user, text, auto) {
+  try { await Linking.openURL('https://ig.me/m/' + encodeURIComponent(user)); } catch (e) { return 'I could not open Instagram, sir. It may not be installed.'; }
+  if (!Native || !Native.accessibilityEnabled()) { try { Native && Native.openAccessibilitySettings(); } catch (e) { /* ignore */ } return 'Instagram is open on the chat with ' + name + ', sir. Please type and send it yourself. Switch Jarvis on in Accessibility so I can do it for you next time.'; }
+  await sleep2(4500);
+  let typed = false;
+  for (let i = 0; i < 4 && !typed; i++) {
+    let r = Native.phoneAction('type', text);
+    if (r !== 'ok') { await igTap(['Message...', 'Message…', 'Message']); await sleep2(700); r = Native.phoneAction('type', text); }
+    typed = r === 'ok';
+    if (!typed) await sleep2(1200);
+  }
+  if (!typed) return 'I opened the chat with ' + name + ' but could not type in it, sir. I have not sent anything. Please type it yourself.';
+  if (!auto) { pendingIg = { name, user, text }; return 'I have typed your message to ' + name + ' on Instagram, sir: ' + text + '. Say send to confirm, or cancel.'; }
+  return await instagramSend(name, text);
+}
+async function instagramSend(name, text) {
+  for (let i = 0; i < 6; i++) {
+    if (await igTap(['Send'])) return 'Sent to ' + name + ' on Instagram, sir: ' + text;
+    await sleep2(800);
+  }
+  return 'I typed the message but could not find the Send button, sir. Please tap it.';
+}
+
 // Safety stop-list: Jarvis never taps these on its own, even if asked. The owner presses them.
 const DANGER = /\b(pay|payment|pay now|transfer|send money|confirm payment|place order|buy|purchase|checkout|delete|remove account|erase|factory reset|uninstall|format|wipe|withdraw|donate|subscribe|authori[sz]e|approve payment)\b/i;
 const NEED_A11Y = 'Please switch Jarvis on in Accessibility settings, sir. I am opening them now.';
@@ -222,6 +253,10 @@ async function nativeCommand(raw) {
     const app = Native.canReply(m[1].trim());
     if (app) { pendingReply = { name: m[1].trim(), text: m[2], app }; return 'I will reply to ' + m[1].trim() + ' on ' + app + ': ' + m[2] + '. Say send to confirm, or cancel.'; }
   }
+  if (pendingIg) {
+    if (/^(send|yes|confirm|go ahead|send it)$/.test(t)) { const p = pendingIg; pendingIg = null; return await instagramSend(p.name, p.text); }
+    if (/^(cancel|no|stop|don.?t send)/.test(t)) { pendingIg = null; return 'Cancelled, sir. The text is still typed in Instagram if you want it.'; }
+  }
   if (pendingSms) {
     if (/^(send|yes|confirm|go ahead|send it)$/.test(t)) {
       const p = pendingSms; pendingSms = null;
@@ -232,6 +267,32 @@ async function nativeCommand(raw) {
     if (/^(cancel|no|stop|don.?t send)/.test(t)) { pendingSms = null; return 'Cancelled, sir.'; }
   }
 
+  // ---- Instagram by name ----
+  m = /^(?:save |set |remember )?instagram (?:username |user name |id |handle )?(?:of|for)\s+([a-z][a-z .'-]{1,40}?)\s+(?:is|=|as)\s+@?([a-z0-9._]{2,30})$|^(?:save |set |remember )?([a-z][a-z .'-]{1,40}?)(?:'s| s)? instagram (?:username |user name |id |handle )?(?:is|=|as)\s+@?([a-z0-9._]{2,30})$/.exec(t.replace(/\s+underscore\s+/g, '_'));
+  if (m) {
+    const nm = (m[1] || m[3]).trim(); const u = igUser(m[2] || m[4]);
+    const mp = await loadIg(); mp[igKey(nm)] = u; await saveIg();
+    return 'Saved, sir. ' + nm + ' is @' + u + ' on Instagram.';
+  }
+  if (/^(?:instagram|insta) (?:contacts|usernames|list)$|^who (?:do i have|is saved) on instagram$/.test(t)) {
+    const mp = await loadIg(); const ks = Object.keys(mp);
+    return ks.length ? 'I have these on Instagram, sir: ' + ks.map((k) => k + ' is ' + mp[k]).join('. ') : 'No Instagram usernames saved yet, sir. Say Instagram username of, then the name, is, then the username.';
+  }
+  m = /^(?:approve|trust)\s+(?:instagram|insta)\s+(?:for\s+)?([a-z][a-z .'-]{1,40}?)$|^(?:approve|trust)\s+([a-z][a-z .'-]{1,40}?)\s+on\s+(?:instagram|insta)$/.exec(t);
+  if (m) {
+    const nm = (m[1] || m[2]).trim(); const mp = await loadIg();
+    if (!mp[igKey(nm)]) return 'I do not have an Instagram username for ' + nm + ' yet, sir. Save it first.';
+    const tl = await loadTrusted(); const k = 'ig:' + igKey(nm);
+    if (tl.indexOf(k) < 0) { tl.push(k); await saveTrusted(); }
+    return nm + ' is approved for Instagram auto send, sir.';
+  }
+  m = /^(?:instagram|insta)\s+@?([a-z0-9._ '-]{2,40}?)\s+(?:saying|say|that says|:)\s+(.+)$|^(?:text|message|dm|send (?:a )?(?:message|dm) to)\s+@?([a-z0-9._ '-]{2,40}?)\s+on\s+(?:instagram|insta)\s+(?:saying|say|that says|:)\s+(.+)$/.exec(t.replace(/\s+underscore\s+/g, '_'));
+  if (m) {
+    const nm = (m[1] || m[3]).trim(); const body = m[2] || m[4];
+    const mp = await loadIg(); const u = mp[igKey(nm)];
+    if (!u) return 'I do not have an Instagram username for ' + nm + ', sir. Say: Instagram username of ' + nm + ' is, then the username. I will not guess.';
+    return await instagramTo(nm, u, body, (await loadTrusted()).indexOf('ig:' + igKey(nm)) >= 0);
+  }
   // ---- trusted contacts and WhatsApp by name ----
   m = /^(?:approve|trust)\s+([a-z][a-z .'-]{1,40}?)(?:\s+(?:for|to|as)\s+(?:auto[- ]?send(?:ing)?|trusted(?: contacts?)?))?$/.exec(t);
   if (m && !/^(?:call|all)$/.test(m[1])) {
@@ -384,7 +445,7 @@ const SHIM = `(function(){
   var live = {}, cnt = 0, cur = null;
   try{ var ss=window.speechSynthesis, os=ss&&ss.speak; if(os){ ss.speak=function(u){ try{ window.ReactNativeWebView.postMessage(JSON.stringify({t:'spoke',text:String(u&&u.text||'')})); }catch(e){} return os.apply(this,arguments); }; } }catch(e){}
 
-  var NAT=/\\b(flash ?light|torch|volume|louder|quieter|mute (the )?(phone|sound|volume)|find my phone|ring my phone|stop ringing|remind me|set (a )?(timer|alarm)|briefing|brief me|good (morning|afternoon|evening)|(read|check|any|old|older|previous|recent|new|unread|what about)[a-z ]{0,20}(messages|messgaes|texts|whatsapp)|wi-?fi|bluetooth|brightness|airplane mode|voicemail|test alert|reply to|decline (the )?call|reject (the )?call|answer (the )?call|go home|go back|recent apps)\\b|^(call|text) [a-z]/i;
+  var NAT=/\\b(flash ?light|torch|volume|louder|quieter|mute (the )?(phone|sound|volume)|find my phone|ring my phone|stop ringing|remind me|set (a )?(timer|alarm)|briefing|brief me|good (morning|afternoon|evening)|(read|check|any|old|older|previous|recent|new|unread|what about)[a-z ]{0,20}(messages|messgaes|texts|whatsapp)|wi-?fi|bluetooth|brightness|airplane mode|voicemail|test alert|reply to|decline (the )?call|reject (the )?call|answer (the )?call|go home|go back|recent apps)\\b|^(call|text|whatsapp|instagram|insta|approve|trust|untrust) [a-z]|^(send|cancel|confirm)( it)?$/i;
   window.__lt=[]; try{ new PerformanceObserver(function(l){ l.getEntries().forEach(function(e){ window.__lt.push(Math.round(e.duration)); if(window.__lt.length>200) window.__lt.shift(); }); }).observe({entryTypes:['longtask']}); }catch(e){}
   window.__diag=function(){
     var raw=window.__rawRaf||window.requestAnimationFrame, n=0, t0=performance.now();
@@ -506,7 +567,7 @@ export default function App() {
     const w = WAKE.exec(text);
     let cmd = '';
     if (w) cmd = text.slice(w.index + w[0].length).replace(/^[\s,.:!-]+/, '');
-    else if (awaiting.current || pendingSms || pendingReply || (Date.now() < followUntil && text.trim().length > 2)) cmd = text;
+    else if (awaiting.current || pendingSms || pendingReply || pendingIg || (Date.now() < followUntil && text.trim().length > 2)) cmd = text;
     else return;
     if (!cmd) { awaiting.current = true; setStatus('Yes, sir?'); say('Yes, sir?'); return; }
     awaiting.current = false;
