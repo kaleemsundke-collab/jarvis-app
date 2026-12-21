@@ -156,13 +156,16 @@ async function findContact(name) {
     const q = norm(name);
     const withNum = list.filter((c) => c.phoneNumbers.length);
     let hits = withNum.filter((c) => norm(c.name) === q);
+    let exact = hits.length > 0;
     if (!hits.length) hits = withNum.filter((c) => norm(c.name).startsWith(q));
     if (!hits.length) hits = withNum.filter((c) => q.split(' ').every((w) => norm(c.name).split(' ').indexOf(w) >= 0));
     if (!hits.length) return { err: 'I could not find ' + name + ' in your contacts, sir.' };
     const names = hits.map((c) => c.name).filter((v, i, a2) => a2.indexOf(v) === i);
     if (names.length > 1) return { err: 'I found several: ' + names.slice(0, 4).join(', ') + '. Which one, sir? Say the full name.' };
+    const nums = hits.reduce((acc, c) => acc.concat(c.phoneNumbers.map((p3) => tail10(p3.number))), []).filter((v, i, a3) => a3.indexOf(v) === i);
+    if (nums.length > 1) return { err: names[0] + ' has more than one number saved, sir. I will not guess. Please say the number, or fix the contact.' };
     const hit = hits[0];
-    return { name: hit.name, number: hit.phoneNumbers[0].number.replace(/[^\d+]/g, '') };
+    return { name: hit.name, number: hit.phoneNumbers[0].number.replace(/[^\d+]/g, ''), exact };
   } catch (e) { contactCache = null; return { err: 'I could not read your contacts, sir. (' + String(e && e.message ? e.message : e).slice(0, 120) + ')' }; }
 }
 let pendingReply = null; // { name, text, app } reply through a chat app's notification
@@ -318,7 +321,7 @@ async function nativeCommand(raw) {
     const nm = (m[1] || m[3]).trim(); const body = m[2] || m[4];
     const c = await findContact(nm);
     if (c.err) return c.err;
-    return await whatsappTo(c, body, await isTrusted(c.name));
+    return await whatsappTo(c, body, c.exact && (await isTrusted(c.name)));
   }
   if (/^(answer|pick up|accept)( the)?( call| phone)?$/.test(t)) {
     if (!Native) return 'My native controls are not available, sir.';
@@ -354,7 +357,7 @@ async function nativeCommand(raw) {
   if (m) {
     const c = await findContact(m[1].trim());
     if (c.err) return c.err;
-    if (Native && (await isTrusted(c.name))) { const r0 = Native.sendSms(c.number, m[2]); if (r0 === 'ok') return 'Texted ' + c.name + ', sir: ' + m[2]; }
+    if (Native && c.exact && (await isTrusted(c.name))) { const r0 = Native.sendSms(c.number, m[2]); if (r0 === 'ok') return 'Texted ' + c.name + ', sir: ' + m[2]; }
     pendingSms = { number: c.number, text: m[2] };
     return 'I will text ' + c.name + ': ' + m[2] + '. Say send to confirm, or cancel.';
   }
