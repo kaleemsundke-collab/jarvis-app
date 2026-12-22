@@ -278,6 +278,8 @@ async function splitContactMessage(rest) {
 // Handles commands that only the native app can do. Returns a spoken reply, or null to let the web Jarvis answer.
 async function nativeCommand(raw) {
   const t = raw.toLowerCase().replace(/^(?:hey |ok |okay )?jarvis[,.:!?]?\s*/, '').replace(/[.!?]+$/, '').replace(/^(?:please |can you |could you |would you |give me |show me |tell me )+/, '').trim();
+  const tO = raw.replace(/^(?:hey |ok |okay )?jarvis[,.:!?]?\s*/i, '').replace(/[.!?]+$/, '').replace(/^(?:please |can you |could you |would you |give me |show me |tell me )+/i, '').trim();
+  const rc = (x) => { if (!x) return x; const q = String(x); const i = tO.toLowerCase().lastIndexOf(q.toLowerCase()); return (i >= 0 && tO.length === t.length) ? tO.substr(i, q.length) : q; }; // restores the capital letters you typed
   let m;
   if (pendingReply) {
     if (/^(send|yes|confirm|go ahead|send it)$/.test(t)) {
@@ -331,7 +333,7 @@ async function nativeCommand(raw) {
   }
   m = /^(?:instagram|insta)\s+@?([a-z0-9._ '-]{2,40}?)\s+(?:saying|say|that says|:)\s+(.+)$|^(?:text|message|dm|send (?:a )?(?:message|dm) to)\s+@?([a-z0-9._ '-]{2,40}?)\s+on\s+(?:instagram|insta)\s+(?:saying|say|that says|:)\s+(.+)$/.exec(t.replace(/\s+underscore\s+/g, '_'));
   if (m) {
-    const nm = (m[1] || m[3]).trim(); const body = m[2] || m[4];
+    const nm = (m[1] || m[3]).trim(); const body = rc(m[2] || m[4]);
     const mp = await loadIg(); const u = mp[igKey(nm)];
     if (!u) return 'I do not have an Instagram username for ' + nm + ', sir. Say: Instagram username of ' + nm + ' is, then the username. I will not guess.';
     return await instagramTo(nm, u, body, (await loadTrusted()).indexOf('ig:' + igKey(nm)) >= 0);
@@ -358,7 +360,7 @@ async function nativeCommand(raw) {
   }
   m = /^whatsapp\s+([a-z][a-z .'-]{1,40}?)\s+(?:saying|say|that says|:)\s+(.+)$|^(?:text|message|send (?:a )?message to|send whatsapp to)\s+([a-z][a-z .'-]{1,40}?)\s+on whatsapp\s+(?:saying|say|that says|:)\s+(.+)$/.exec(t);
   if (m) {
-    const nm = (m[1] || m[3]).trim(); const body = m[2] || m[4];
+    const nm = (m[1] || m[3]).trim(); const body = rc(m[2] || m[4]);
     const c = await findContact(nm);
     if (c.err) return c.err;
     return await whatsappTo(c, body, c.exact && (await isTrusted(c.name)));
@@ -368,6 +370,7 @@ async function nativeCommand(raw) {
   if (m && !/^(?:call|all)\b/.test(m[1] || '')) {
     const r = await splitContactMessage(m[1] || m[2]);
     if (r.err) return r.err;
+    r.body = rc(r.body);
     if (!r.body) return 'What should I say to ' + r.c.name + ', sir?';
     if (r.partial) { pendingWa = { c: r.c, body: r.body }; return 'I found ' + r.c.name + ' in your contacts, sir. Shall I send "' + r.body + '" to ' + r.c.name + ' on WhatsApp? Say yes or cancel.'; }
     return await whatsappTo(r.c, r.body, r.c.exact && (await isTrusted(r.c.name)));
@@ -379,9 +382,18 @@ async function nativeCommand(raw) {
     const mp = await loadIg();
     for (let k = Math.min(words.length - 1, 4); k >= 1; k--) {
       const nm = words.slice(0, k).join(' '); const u = mp[igKey(nm)];
-      if (u) return await instagramTo(nm, u, stripQ(words.slice(k).join(' ')), (await loadTrusted()).indexOf('ig:' + igKey(nm)) >= 0);
+      if (u) return await instagramTo(nm, u, rc(stripQ(words.slice(k).join(' '))), (await loadTrusted()).indexOf('ig:' + igKey(nm)) >= 0);
     }
     return 'I do not have an Instagram username saved for ' + (words[0] || 'that person') + ', sir. Say: Instagram username of, then the name, is, then the username. I will not guess.';
+  }
+  m = /^(?:open\s+)?(google|youtube)\s+(?:and\s+)?(?:search|look up|find)(?:\s+(?:for|about))?\s+(.+)$|^(?:search|look up)\s+(?:on\s+)?(google|youtube)\s+(?:for|about)\s+(.+)$|^(?:search|look up)\s+(.+?)\s+on\s+(google|youtube)$/.exec(t);
+  if (m) {
+    const site = m[1] || m[3] || m[6]; const q = stripQ(rc(m[2] || m[4] || m[5]));
+    if (q) {
+      const url = site === 'youtube' ? 'https://www.youtube.com/results?search_query=' + encodeURIComponent(q) : 'https://www.google.com/search?q=' + encodeURIComponent(q);
+      try { await Linking.openURL(url); } catch (e) { return 'I could not open the search, sir.'; }
+      return 'Searching ' + (site === 'youtube' ? 'YouTube' : 'Google') + ' for ' + q + ', sir.';
+    }
   }
   if (/^(answer|pick up|accept)( the)?( call| phone)?$/.test(t)) {
     if (!Native) return 'My native controls are not available, sir.';
@@ -510,7 +522,7 @@ const SHIM = `(function(){
 
   var NAT=/\\b(flash ?light|torch|volume|louder|quieter|mute (the )?(phone|sound|volume)|find my phone|ring my phone|stop ringing|remind me|set (a )?(timer|alarm)|briefing|brief me|good (morning|afternoon|evening)|(read|check|any|old|older|previous|recent|new|unread|what about)[a-z ]{0,20}(messages|messgaes|texts|whatsapp)|wi-?fi|bluetooth|brightness|airplane mode|voicemail|test alert|reply to|decline (the )?call|reject (the )?call|answer (the )?call|go home|go back|recent apps)\\b|^(call|text|whatsapp|instagram|insta|approve|trust|untrust) [a-z]|^(send|cancel|confirm)( it)?$/i;
 
-  var MSG=/^(?:(?:hey |ok |okay )?jarvis[,.:!?]?\\s*)?(?:(?:(?:open|launch|start)\\s+(?:the\\s+)?)?(?:whats ?app|instagram|insta)\\s+(?:and\\s+)?(?:text|message|msg|dm|send)\\b.+|(?:text|message|msg|dm|send(?: a)?(?: message| text)?(?: to)?)\\s+.+\\s+on\\s+(?:whats ?app|instagram|insta))$/i;
+  var MSG=/^(?:(?:hey |ok |okay )?jarvis[,.:!?]?\\s*)?(?:(?:(?:open|launch|start)\\s+(?:the\\s+)?)?(?:whats ?app|instagram|insta)\\s+(?:and\\s+)?(?:text|message|msg|dm|send)\\b.+|(?:text|message|msg|dm|send(?: a)?(?: message| text)?(?: to)?)\\s+.+\\s+on\\s+(?:whats ?app|instagram|insta)|(?:open\\s+)?(?:google|youtube)\\s+(?:and\\s+)?(?:search|look up|find)\\b.+|(?:search|look up)\\s+.+\\s+on\\s+(?:google|youtube))$/i;
   var sentM={}, _jl;
   try{ Object.defineProperty(window,'__jLocal',{configurable:true,get:function(){return _jl;},set:function(f){ _jl=function(e,i){ try{ var t=String(e==null?'':e).trim().replace(/^(?:hey |ok |okay )?jarvis[,.:!?]?\\s*/i,'').replace(/[.!]+$/,''); if(MSG.test(t)){ var nw=Date.now(); if(!(sentM[t]&&nw-sentM[t]<20000)){ sentM[t]=nw; window.ReactNativeWebView.postMessage(JSON.stringify({t:'cmd',text:t})); return {reply:'On it, sir.',speech:'On it, sir.',actions:[],source:'local'}; } } }catch(x){} return typeof f==='function'?f.apply(this,arguments):null; }; }}); }catch(e){}
   window.__lt=[]; try{ new PerformanceObserver(function(l){ l.getEntries().forEach(function(e){ window.__lt.push(Math.round(e.duration)); if(window.__lt.length>200) window.__lt.shift(); }); }).observe({entryTypes:['longtask']}); }catch(e){}
