@@ -239,6 +239,42 @@ function phone(kind, arg) {
   return 'That did not work, sir.';
 }
 
+
+// ---- natural messaging: "open whatsapp and text Abbu Saudi hello" with no special words ----
+let pendingWa = null; // { c, body } when the name was only a partial match, waiting for "yes"
+const normN = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const stripQ = (x) => String(x || '').replace(/^[\s"'\u201c\u201d\u2018\u2019]+|[\s"'\u201c\u201d\u2018\u2019]+$/g, '').trim();
+// Splits "<name words> <message words>" by checking the real contact list, longest name first.
+async function splitContactMessage(rest) {
+  const words = stripQ(rest).split(/\s+/).filter(Boolean);
+  if (words.length < 2) return { err: 'Who should I message, and what should I say, sir?' };
+  try { const p = await Contacts.requestPermissionsAsync(); if (!p.granted) return { err: 'I need the contacts permission, sir.' }; } catch (e) { /* ignore */ }
+  let list;
+  try { list = (await loadContacts()).filter((c) => c.phoneNumbers.length); } catch (e) { return { err: 'I could not read your contacts, sir.' }; }
+  const maxK = Math.min(words.length - 1, 4);
+  for (let k = maxK; k >= 1; k--) { // 1. exact full-name match, longest name first
+    const q = normN(words.slice(0, k).join(' '));
+    const hits = list.filter((c) => normN(c.name) === q);
+    if (hits.length) {
+      const nums = hits.reduce((a, c) => a.concat(c.phoneNumbers.map((p) => tail10(p.number))), []).filter((v, i, a) => a.indexOf(v) === i);
+      if (nums.length > 1) return { err: hits[0].name + ' has more than one number saved, sir. I will not guess. Please fix the contact or say the number.' };
+      return { c: { name: hits[0].name, number: hits[0].phoneNumbers[0].number.replace(/[^\d+]/g, ''), exact: true }, body: stripQ(words.slice(k).join(' ')) };
+    }
+  }
+  for (let k = maxK; k >= 1; k--) { // 2. partial match: only if it points to exactly one person
+    const q = normN(words.slice(0, k).join(' '));
+    const hits = list.filter((c) => normN(c.name).startsWith(q) || q.split(' ').every((w) => normN(c.name).split(' ').indexOf(w) >= 0));
+    const names = hits.map((c) => c.name).filter((v, i, a) => a.indexOf(v) === i);
+    if (names.length === 1) {
+      const nums = hits[0].phoneNumbers.map((p) => tail10(p.number)).filter((v, i, a) => a.indexOf(v) === i);
+      if (nums.length > 1) return { err: names[0] + ' has more than one number saved, sir. I will not guess.' };
+      return { c: { name: names[0], number: hits[0].phoneNumbers[0].number.replace(/[^\d+]/g, ''), exact: false }, body: stripQ(words.slice(k).join(' ')), partial: true };
+    }
+    if (names.length > 1 && k === 1) return { err: 'I found several: ' + names.slice(0, 4).join(', ') + '. Which one, sir? Say the full name.' };
+  }
+  return { err: 'I could not find ' + words[0] + ' in your contacts, sir.' };
+}
+
 // Handles commands that only the native app can do. Returns a spoken reply, or null to let the web Jarvis answer.
 async function nativeCommand(raw) {
   const t = raw.toLowerCase().replace(/^(?:hey |ok |okay )?jarvis[,.:!?]?\s*/, '').replace(/[.!?]+$/, '').replace(/^(?:please |can you |could you |would you |give me |show me |tell me )+/, '').trim();
@@ -255,6 +291,10 @@ async function nativeCommand(raw) {
   if (m && Native) {
     const app = Native.canReply(m[1].trim());
     if (app) { pendingReply = { name: m[1].trim(), text: m[2], app }; return 'I will reply to ' + m[1].trim() + ' on ' + app + ': ' + m[2] + '. Say send to confirm, or cancel.'; }
+  }
+  if (pendingWa) {
+    if (/^(yes|yeah|yep|correct|confirm|go ahead|send|send it|that.?s right)$/.test(t)) { const p = pendingWa; pendingWa = null; return await whatsappTo(p.c, p.body, false); }
+    if (/^(cancel|no|nope|stop|wrong|don.?t send)/.test(t)) { pendingWa = null; return 'Cancelled, sir. I sent nothing.'; }
   }
   if (pendingIg) {
     if (/^(send|yes|confirm|go ahead|send it)$/.test(t)) { const p = pendingIg; pendingIg = null; return await instagramSend(p.name, p.text); }
@@ -322,6 +362,26 @@ async function nativeCommand(raw) {
     const c = await findContact(nm);
     if (c.err) return c.err;
     return await whatsappTo(c, body, c.exact && (await isTrusted(c.name)));
+  }
+  // natural WhatsApp: "open whatsapp and text X message", "text X message on whatsapp", "whatsapp X message"
+  m = /^(?:(?:open|launch|start)\s+(?:the\s+)?)?whats ?app(?:\s+and)?\s+(?:(?:text|message|msg|send(?: a)?(?: message| text)?(?: to)?)\s+)?(.+)$|^(?:text|message|msg|send(?: a)?(?: message| text)?(?: to)?)\s+(.+?)\s+on\s+whats ?app$/.exec(t);
+  if (m && !/^(?:call|all)\b/.test(m[1] || '')) {
+    const r = await splitContactMessage(m[1] || m[2]);
+    if (r.err) return r.err;
+    if (!r.body) return 'What should I say to ' + r.c.name + ', sir?';
+    if (r.partial) { pendingWa = { c: r.c, body: r.body }; return 'I found ' + r.c.name + ' in your contacts, sir. Shall I send "' + r.body + '" to ' + r.c.name + ' on WhatsApp? Say yes or cancel.'; }
+    return await whatsappTo(r.c, r.body, r.c.exact && (await isTrusted(r.c.name)));
+  }
+  // natural Instagram: "open instagram and text X message" using saved usernames, longest name first
+  m = /^(?:(?:open|launch|start)\s+(?:the\s+)?)?(?:instagram|insta)(?:\s+and)?\s+(?:text|message|msg|dm|send(?: a)?(?: message| dm)?(?: to)?)\s+@?(.+)$|^(?:text|message|msg|dm)\s+(.+?)\s+on\s+(?:instagram|insta)$/.exec(t);
+  if (m) {
+    const words = stripQ(m[1] || m[2]).split(/\s+/).filter(Boolean);
+    const mp = await loadIg();
+    for (let k = Math.min(words.length - 1, 4); k >= 1; k--) {
+      const nm = words.slice(0, k).join(' '); const u = mp[igKey(nm)];
+      if (u) return await instagramTo(nm, u, stripQ(words.slice(k).join(' ')), (await loadTrusted()).indexOf('ig:' + igKey(nm)) >= 0);
+    }
+    return 'I do not have an Instagram username saved for ' + (words[0] || 'that person') + ', sir. Say: Instagram username of, then the name, is, then the username. I will not guess.';
   }
   if (/^(answer|pick up|accept)( the)?( call| phone)?$/.test(t)) {
     if (!Native) return 'My native controls are not available, sir.';
@@ -449,6 +509,10 @@ const SHIM = `(function(){
   try{ var ss=window.speechSynthesis, os=ss&&ss.speak; if(os){ ss.speak=function(u){ try{ window.ReactNativeWebView.postMessage(JSON.stringify({t:'spoke',text:String(u&&u.text||'')})); }catch(e){} return os.apply(this,arguments); }; } }catch(e){}
 
   var NAT=/\\b(flash ?light|torch|volume|louder|quieter|mute (the )?(phone|sound|volume)|find my phone|ring my phone|stop ringing|remind me|set (a )?(timer|alarm)|briefing|brief me|good (morning|afternoon|evening)|(read|check|any|old|older|previous|recent|new|unread|what about)[a-z ]{0,20}(messages|messgaes|texts|whatsapp)|wi-?fi|bluetooth|brightness|airplane mode|voicemail|test alert|reply to|decline (the )?call|reject (the )?call|answer (the )?call|go home|go back|recent apps)\\b|^(call|text|whatsapp|instagram|insta|approve|trust|untrust) [a-z]|^(send|cancel|confirm)( it)?$/i;
+
+  var MSG=/^(?:(?:hey |ok |okay )?jarvis[,.:!?]?\\s*)?(?:(?:(?:open|launch|start)\\s+(?:the\\s+)?)?(?:whats ?app|instagram|insta)\\s+(?:and\\s+)?(?:text|message|msg|dm|send)\\b.+|(?:text|message|msg|dm|send(?: a)?(?: message| text)?(?: to)?)\\s+.+\\s+on\\s+(?:whats ?app|instagram|insta))$/i;
+  var sentM={}, _jl;
+  try{ Object.defineProperty(window,'__jLocal',{configurable:true,get:function(){return _jl;},set:function(f){ _jl=function(e,i){ try{ var t=String(e==null?'':e).trim().replace(/^(?:hey |ok |okay )?jarvis[,.:!?]?\\s*/i,'').replace(/[.!]+$/,''); if(MSG.test(t)){ var nw=Date.now(); if(!(sentM[t]&&nw-sentM[t]<20000)){ sentM[t]=nw; window.ReactNativeWebView.postMessage(JSON.stringify({t:'cmd',text:t})); return {reply:'On it, sir.',speech:'On it, sir.',actions:[],source:'local'}; } } }catch(x){} return typeof f==='function'?f.apply(this,arguments):null; }; }}); }catch(e){}
   window.__lt=[]; try{ new PerformanceObserver(function(l){ l.getEntries().forEach(function(e){ window.__lt.push(Math.round(e.duration)); if(window.__lt.length>200) window.__lt.shift(); }); }).observe({entryTypes:['longtask']}); }catch(e){}
   window.__diag=function(){
     var raw=window.__rawRaf||window.requestAnimationFrame, n=0, t0=performance.now();
@@ -482,7 +546,7 @@ const SHIM = `(function(){
       if(/mic|voice|speak/i.test((btn.getAttribute('aria-label')||'')+(btn.id||'')+(btn.className||'')+(btn.getAttribute('data-act')||''))) return;
     }
     var v=(el.value||'').trim(); if(/^diagnose( lag| speed)?$/i.test(v)){ e.preventDefault(); e.stopImmediatePropagation(); clearEl(el); window.__diag(); return; }
-    if(!v||!NAT.test(v)) return;
+    if(!v||!(NAT.test(v)||MSG.test(v))) return;
     e.preventDefault(); e.stopImmediatePropagation(); clearEl(el);
     window.ReactNativeWebView.postMessage(JSON.stringify({t:'cmd',text:v}));
   }
@@ -501,7 +565,7 @@ const SHIM = `(function(){
     var r = live[id]; if(!r) return;
     var h = r['on'+type]; if(typeof h!=='function') return;
     if (type==='result'){
-      if (d.final && NAT.test(d.text||'')) { post({t:'cmd',text:d.text}); var he=r['onend']; if(typeof he==='function') he.call(r,{}); return; }
+      if (d.final && (NAT.test(d.text||'')||MSG.test(d.text||''))) { post({t:'cmd',text:d.text}); var he=r['onend']; if(typeof he==='function') he.call(r,{}); return; }
       var alt = [{transcript:d.text, confidence:1}]; alt.isFinal = !!d.final;
       h.call(r, {resultIndex:0, results:[alt]});
     } else if (type==='error'){ h.call(r, {error:d.error}); }
