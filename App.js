@@ -43,6 +43,18 @@ const say = (t) => {
 let audioHold = false; // website audio (ElevenLabs) is playing, keep the music stream unmuted
 let curSay = null; // id of the website utterance currently being spoken natively
 let enVoice; // cached British male voice identifier (null = use the default)
+let enVoiceF; // cached female British voice for EDITH and FRIDAY
+const pickFemaleVoice = async () => {
+  if (enVoiceF !== undefined) return enVoiceF;
+  enVoiceF = null;
+  try {
+    const vs = await Speech.getAvailableVoicesAsync();
+    const gb = (vs || []).filter((v) => /en[-_](gb|ie|us)/i.test(v.language || ''));
+    const f = gb.find((v) => /gba|gbc|tpf|female/i.test((v.identifier || '') + ' ' + (v.name || '')));
+    enVoiceF = (f || {}).identifier || null;
+  } catch (e) { /* keep default */ }
+  return enVoiceF;
+};
 const pickVoice = async () => {
   if (enVoice !== undefined) return enVoice;
   enVoice = null;
@@ -543,6 +555,7 @@ async function nativeCommand(raw) {
 const SHIM = `(function(){
   if (window.__nativeSR) return; window.__nativeSR = true; window.__nativeSay = true; window.__nativeAudio = true;
   var live = {}, cnt = 0, cur = null;
+  try{ var ss0=window.speechSynthesis, os0=ss0&&ss0.speak, sq=0; if(os0){ ss0.speak=function(u){ try{ var p=u&&u.pitch; if(p===0.55||p===1.12||p===1.3){ var id='ag'+(++sq); window.ReactNativeWebView.postMessage(JSON.stringify({t:'say',id:id,text:String(u.text||''),pitch:p,rate:u.rate,agent:1})); return; } }catch(e){} return os0.apply(this,arguments); }; } }catch(e){}
   try{ var ss=window.speechSynthesis, os=ss&&ss.speak; if(os){ ss.speak=function(u){ try{ window.ReactNativeWebView.postMessage(JSON.stringify({t:'spoke',text:String(u&&u.text||'')})); }catch(e){} return os.apply(this,arguments); }; } }catch(e){}
 
   var NAT=/\\b(flash ?light|torch|volume|louder|quieter|mute (the )?(phone|sound|volume)|find my phone|ring my phone|stop ringing|remind me|set (a )?(timer|alarm)|briefing|brief me|good (morning|afternoon|evening)|(read|check|any|old|older|previous|recent|new|unread|what about)[a-z ]{0,20}(messages|messgaes|texts|whatsapp)|wi-?fi|bluetooth|brightness|airplane mode|voicemail|test alert|reply to|payment mode|pay mode|accessibility off|turn off accessibility|switch off accessibility|decline (the )?call|reject (the )?call|answer (the )?call|go home|go back|recent apps)\\b|^(call|text|whatsapp|instagram|insta|approve|trust|untrust) [a-z]|^(send|cancel|confirm)( it)?$/i;
@@ -696,14 +709,17 @@ export default function App() {
 
   // Speaks text sent by the website through the phone's own voice. It unmutes the music stream first
   // (the wake-word listener mutes it), which is why the website's own audio was silent.
-  const sayWeb = async (id, text, friday) => {
+  const sayWeb = async (id, text, friday, opt) => {
     curSay = id;
     if (beepMuted) beep(false);
     const toWeb = (kind, info) => { try { web.current && web.current.injectJavaScript('window.__nsEv&&window.__nsEv(' + JSON.stringify(id) + ',' + JSON.stringify(kind) + ',' + JSON.stringify(info || '') + ');true;'); } catch (e) { /* ignore */ } };
     const finish = () => { if (curSay !== id) return; curSay = null; toWeb('end'); if (wakeActive) followUntil = Date.now() + 7000; if (wakeActive) setTimeout(() => { if (!curSay && !audioHold) beep(true); }, 400); };
     const body = String(text || '').slice(0, 3900);
-    const base = { language: 'en-GB', pitch: friday ? 1.05 : 0.8, rate: friday ? 1.0 : 0.95 };
-    const v = await pickVoice();
+    const ag = opt && opt.agent;
+    const base = ag
+      ? { language: 'en-GB', pitch: Math.min(2, Math.max(0.5, Number(opt.pitch) || 1)), rate: Math.min(1.4, Math.max(0.6, Number(opt.rate) || 1)) }
+      : { language: 'en-GB', pitch: friday ? 1.05 : 0.8, rate: friday ? 1.0 : 0.95 };
+    const v = ag && Number(opt.pitch) > 1.05 ? await pickFemaleVoice() : await pickVoice();
     let retried = false;
     const go = (withVoice) => {
       const opts = Object.assign({}, base, {
@@ -748,7 +764,7 @@ export default function App() {
 
   const onMessage = async (ev) => {
     let m; try { m = JSON.parse(ev.nativeEvent.data); } catch (e) { return; }
-    if (m.t === 'say') { sayWeb(m.id, m.text, !!m.friday); return; }
+    if (m.t === 'say') { sayWeb(m.id, m.text, !!m.friday, m.agent ? m : null); return; }
     if (m.t === 'swcleared') { if (web.current && !cleared.current) { cleared.current = true; try { web.current.clearCache && web.current.clearCache(true); } catch (e) { /* ignore */ } web.current.reload(); } return; }
     if (m.t === 'audio') {
       if (m.on) { audioHold = true; if (beepMuted) beep(false); }
