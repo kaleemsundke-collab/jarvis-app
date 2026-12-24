@@ -184,11 +184,11 @@ function waNumber(n) { let d = String(n || '').replace(/\D/g, ''); if (d.length 
 async function whatsappTo(c, text, auto) {
   try { await Linking.openURL('https://wa.me/' + waNumber(c.number) + '?text=' + encodeURIComponent(text)); } catch (e) { return 'I could not open WhatsApp, sir. It may not be installed.'; }
   if (!auto) return 'The message to ' + c.name + ' is ready in WhatsApp, sir. Tap send. To let me send for you, say approve ' + c.name + ' for auto send.';
-  if (!Native || !Native.accessibilityEnabled()) { try { Native && Native.openAccessibilitySettings(); } catch (e) { /* ignore */ } return 'The message is ready in WhatsApp, sir. Please tap send. Switch Jarvis on in Accessibility so I can send for you next time.'; }
+  if (!Native || !Native.accessibilityEnabled()) { return 'The message is ready in WhatsApp, sir. Please tap send yourself. For me to send next time, hold both volume keys to switch Jarvis on first, and I will switch it off again afterwards so your payment apps keep working.'; }
   await sleep2(3200);
   for (let i = 0; i < 8; i++) {
     const r = Native.phoneAction('tap_exact', 'Send');
-    if (r === 'ok') return 'Sent to ' + c.name + ' on WhatsApp, sir: ' + text;
+    if (r === 'ok') { accOff(2500); return 'Sent to ' + c.name + ' on WhatsApp, sir: ' + text + '. I am switching my Accessibility off again.'; }
     await sleep2(900);
   }
   return 'I opened the chat with ' + c.name + ' but could not find the Send button, sir. Please tap it.';
@@ -204,7 +204,7 @@ const igUser = (u) => String(u || '').trim().replace(/^@/, '').replace(/\s+/g, '
 async function igTap(labels) { for (let i = 0; i < labels.length; i++) { if (Native.phoneAction('tap_exact', labels[i]) === 'ok') return true; } return false; }
 async function instagramTo(name, user, text, auto) {
   try { await Linking.openURL('https://ig.me/m/' + encodeURIComponent(user)); } catch (e) { return 'I could not open Instagram, sir. It may not be installed.'; }
-  if (!Native || !Native.accessibilityEnabled()) { try { Native && Native.openAccessibilitySettings(); } catch (e) { /* ignore */ } return 'Instagram is open on the chat with ' + name + ', sir. Please type and send it yourself. Switch Jarvis on in Accessibility so I can do it for you next time.'; }
+  if (!Native || !Native.accessibilityEnabled()) { return 'Instagram is open on the chat with ' + name + ', sir. Please type and send it yourself. For me to do it next time, hold both volume keys to switch Jarvis on first, and I will switch it off again afterwards.'; }
   await sleep2(4500);
   let typed = false;
   for (let i = 0; i < 4 && !typed; i++) {
@@ -219,7 +219,7 @@ async function instagramTo(name, user, text, auto) {
 }
 async function instagramSend(name, text) {
   for (let i = 0; i < 6; i++) {
-    if (await igTap(['Send'])) return 'Sent to ' + name + ' on Instagram, sir: ' + text;
+    if (await igTap(['Send'])) { accOff(2500); return 'Sent to ' + name + ' on Instagram, sir: ' + text + '. I am switching my Accessibility off again.'; }
     await sleep2(800);
   }
   return 'I typed the message but could not find the Send button, sir. Please tap it.';
@@ -227,10 +227,12 @@ async function instagramSend(name, text) {
 
 // Safety stop-list: Jarvis never taps these on its own, even if asked. The owner presses them.
 const DANGER = /\b(pay|payment|pay now|transfer|send money|confirm payment|place order|buy|purchase|checkout|delete|remove account|erase|factory reset|uninstall|format|wipe|withdraw|donate|subscribe|authori[sz]e|approve payment)\b/i;
-const NEED_A11Y = 'Please switch Jarvis on in Accessibility settings, sir. I am opening them now.';
+const NEED_A11Y = 'Jarvis is switched off in Accessibility, sir, so your payment apps keep working. Hold both volume keys to switch me on for this task. I will switch off again afterwards.';
+// After a task that needed Accessibility, Jarvis switches itself off so Google Pay and banking apps are not blocked.
+const accOff = (ms) => setTimeout(() => { try { Native && Native.accessibilityOff && Native.accessibilityOff(); } catch (e) { /* ignore */ } }, ms || 2500);
 function phone(kind, arg) {
   if (!Native) return 'My native controls are not available in this build, sir.';
-  if (!Native.accessibilityEnabled()) { try { Native.openAccessibilitySettings(); } catch (e) { /* ignore */ } return NEED_A11Y; }
+  if (!Native.accessibilityEnabled()) { return NEED_A11Y; }
   if ((kind === 'tap_text' || kind === 'tap_exact') && DANGER.test(String(arg || ''))) return 'I will not tap "' + arg + '" on my own, sir. That one is for you to press yourself.';
   const r = Native.phoneAction(kind, arg || '');
   if (r === 'ok') return 'Done, sir.';
@@ -488,6 +490,12 @@ async function nativeCommand(raw) {
     return 'You have ' + list.length + ' message' + (list.length > 1 ? 's' : '') + '. ' + list.map((x) => x.from + (x.app ? ' on ' + x.app : '') + ' says: ' + x.text).join('. ') + '. Say reply to, then a name, then saying, and your message, if you wish to answer by text.';
   }
   if (/^(test alert|alert me|ring me)$/.test(t)) { alertUser('Jarvis', 'Sir, this is a test alert. I will ring you like this when I need you.'); return 'Test alert sent, sir.'; }
+  if (/^(payment mode|pay mode|accessibility off|turn off accessibility|switch off accessibility|stop controlling)$/.test(t)) {
+    if (!Native || !Native.accessibilityOff) return 'My native controls are not available in this build, sir.';
+    const was = Native.accessibilityEnabled(); accOff(1500);
+    return was ? 'Switching my Accessibility off, sir. Your payment apps are safe to use.' : 'I am already off, sir. Your payment apps are safe to use.';
+  }
+  if (/^(open|show) accessibility( settings)?$/.test(t)) { try { Native && Native.openAccessibilitySettings(); } catch (e) { /* ignore */ } return 'Opening Accessibility settings, sir.'; }
   if (/^(go )?back$/.test(t)) return phone('back');
   if (/^(go )?home$|^home screen$/.test(t)) return phone('home');
   if (/^(recent apps|recents|app switcher)$/.test(t)) return phone('recents');
@@ -496,7 +504,7 @@ async function nativeCommand(raw) {
   if (/^scroll up$|^swipe down$/.test(t)) return phone('scroll_up');
   if (/^(?:read|tell me|what.?s on|what is on|what does)\s*(?:me\s+)?(?:my |the |this )?(?:screen|page)(?: say)?$|^what does this (?:say|show)$|^read this(?: out)?$/.test(t)) {
     if (!Native) return 'My native controls are not available in this build, sir.';
-    if (!Native.accessibilityEnabled()) { try { Native.openAccessibilitySettings(); } catch (e) { /* ignore */ } return NEED_A11Y; }
+    if (!Native.accessibilityEnabled()) { return NEED_A11Y; }
     const r = String(Native.phoneAction('read_screen', '') || '');
     if (r === 'empty' || r === 'no-window') return 'I cannot see any text on this screen, sir.';
     if (r === 'not-enabled' || r === 'unknown') return 'Please update Jarvis and switch it on in Accessibility, sir.';
@@ -537,7 +545,7 @@ const SHIM = `(function(){
   var live = {}, cnt = 0, cur = null;
   try{ var ss=window.speechSynthesis, os=ss&&ss.speak; if(os){ ss.speak=function(u){ try{ window.ReactNativeWebView.postMessage(JSON.stringify({t:'spoke',text:String(u&&u.text||'')})); }catch(e){} return os.apply(this,arguments); }; } }catch(e){}
 
-  var NAT=/\\b(flash ?light|torch|volume|louder|quieter|mute (the )?(phone|sound|volume)|find my phone|ring my phone|stop ringing|remind me|set (a )?(timer|alarm)|briefing|brief me|good (morning|afternoon|evening)|(read|check|any|old|older|previous|recent|new|unread|what about)[a-z ]{0,20}(messages|messgaes|texts|whatsapp)|wi-?fi|bluetooth|brightness|airplane mode|voicemail|test alert|reply to|decline (the )?call|reject (the )?call|answer (the )?call|go home|go back|recent apps)\\b|^(call|text|whatsapp|instagram|insta|approve|trust|untrust) [a-z]|^(send|cancel|confirm)( it)?$/i;
+  var NAT=/\\b(flash ?light|torch|volume|louder|quieter|mute (the )?(phone|sound|volume)|find my phone|ring my phone|stop ringing|remind me|set (a )?(timer|alarm)|briefing|brief me|good (morning|afternoon|evening)|(read|check|any|old|older|previous|recent|new|unread|what about)[a-z ]{0,20}(messages|messgaes|texts|whatsapp)|wi-?fi|bluetooth|brightness|airplane mode|voicemail|test alert|reply to|payment mode|pay mode|accessibility off|turn off accessibility|switch off accessibility|decline (the )?call|reject (the )?call|answer (the )?call|go home|go back|recent apps)\\b|^(call|text|whatsapp|instagram|insta|approve|trust|untrust) [a-z]|^(send|cancel|confirm)( it)?$/i;
 
   var MSG=/^(?:(?:hey |ok |okay )?jarvis[,.:!?]?\\s*)?(?:(?:(?:open|launch|start)\\s+(?:the\\s+)?)?(?:whats ?app|instagram|insta)\\s+(?:and\\s+)?(?:text|message|msg|dm|send)\\b.+|(?:text|message|msg|dm|send(?: a)?(?: message| text)?(?: to)?)\\s+.+\\s+on\\s+(?:whats ?app|instagram|insta)|(?:open\\s+)?(?:google|youtube)\\s+(?:and\\s+)?(?:search|look up|find)\\b.+|(?:open\\s+)?(?:instagram|insta)\\s+(?:and\\s+)?(?:search|look up|find)\\b.+|(?:search|look up|find)\\s+.+\\s+(?:on|in)\\s+(?:instagram|insta)|(?:read|tell me|what.?s on|what is on|what does)\\s*(?:me\\s+)?(?:my |the |this )?(?:screen|page)(?: say)?|what does this (?:say|show)|read this(?: out)?|(?:search|look up)\\s+.+\\s+on\\s+(?:google|youtube))$/i;
   var sentM={}, _jl;

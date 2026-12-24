@@ -201,6 +201,11 @@ class JarvisNativeModule : Module() {
       true
     }
 
+    Function("accessibilityOff") {
+      val svc = JarvisAccessibilityService.instance ?: return@Function false
+      try { svc.disableSelf(); true } catch (e: Exception) { false }
+    }
+
     Function("phoneAction") { kind: String, arg: String ->
       val svc = JarvisAccessibilityService.instance ?: return@Function "not-enabled"
       svc.run(kind, arg)

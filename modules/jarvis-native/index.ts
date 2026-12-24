@@ -8,6 +8,7 @@ type Native = {
   sendSms(number: string, text: string): string;
   accessibilityEnabled(): boolean;
   openAccessibilitySettings(): boolean;
+  accessibilityOff(): boolean;
   phoneAction(kind: string, arg: string): string;
   notificationAccessEnabled(): boolean;
   openNotificationSettings(): boolean;
