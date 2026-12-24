@@ -35,8 +35,28 @@ class JarvisAccessibilityService : AccessibilityService() {
     return dispatchGesture(g, null, null)
   }
 
+  private fun collectText(n: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
+    if (n == null || depth > 40 || out.size > 400) return
+    if (n.isPassword) return // never read password fields
+    if (n.isVisibleToUser) {
+      val t = (n.text?.toString() ?: "").trim()
+      val d = (n.contentDescription?.toString() ?: "").trim()
+      val s = if (t.isNotEmpty()) t else d
+      if (s.isNotEmpty() && (out.isEmpty() || out[out.size - 1] != s)) out.add(s)
+    }
+    for (i in 0 until n.childCount) collectText(n.getChild(i), out, depth + 1)
+  }
+
   fun run(kind: String, arg: String): String {
     when (kind) {
+      "read_screen" -> {
+        val root = rootInActiveWindow ?: return "no-window"
+        val out = mutableListOf<String>()
+        collectText(root, out, 0)
+        if (out.isEmpty()) return "empty"
+        val joined = out.joinToString(". ")
+        return if (joined.length > 3000) joined.substring(0, 3000) else joined
+      }
       "back" -> return if (performGlobalAction(GLOBAL_ACTION_BACK)) "ok" else "failed"
       "home" -> return if (performGlobalAction(GLOBAL_ACTION_HOME)) "ok" else "failed"
       "recents" -> return if (performGlobalAction(GLOBAL_ACTION_RECENTS)) "ok" else "failed"

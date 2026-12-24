@@ -28,7 +28,8 @@ function launch(pkg) {
   return Linking.openURL('intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=' + pkg + ';end');
 }
 
-const WAKE = /\b(jarvis|jarvish|jervis|travis|service)\b/i;
+const WAKE = /\b(jarvis|jarvish|jervis|travis|service|ultron|edith|(?:hey|ok|okay)\s+friday)\b/i;
+const AGENT_WAKE = /^(ultron|edith|(?:hey|ok|okay)\s+friday)$/i;
 let beepMuted = false;
 let wakeActive = false;
 let followUntil = 0; // hands-free: after Jarvis speaks, accept a reply for a few seconds without the wake word
@@ -493,6 +494,22 @@ async function nativeCommand(raw) {
   if (/^(show |open |pull down )?(notifications|notification shade)$/.test(t)) return phone('notifications');
   if (/^scroll down$|^swipe up$/.test(t)) return phone('scroll_down');
   if (/^scroll up$|^swipe down$/.test(t)) return phone('scroll_up');
+  if (/^(?:read|tell me|what.?s on|what is on|what does)\s*(?:me\s+)?(?:my |the |this )?(?:screen|page)(?: say)?$|^what does this (?:say|show)$|^read this(?: out)?$/.test(t)) {
+    if (!Native) return 'My native controls are not available in this build, sir.';
+    if (!Native.accessibilityEnabled()) { try { Native.openAccessibilitySettings(); } catch (e) { /* ignore */ } return NEED_A11Y; }
+    const r = String(Native.phoneAction('read_screen', '') || '');
+    if (r === 'empty' || r === 'no-window') return 'I cannot see any text on this screen, sir.';
+    if (r === 'not-enabled' || r === 'unknown') return 'Please update Jarvis and switch it on in Accessibility, sir.';
+    return 'On your screen, sir: ' + r.slice(0, 900);
+  }
+  m = /^(?:open\s+)?(?:instagram|insta)\s+(?:and\s+)?(?:search|look up|find)(?:\s+(?:for|about))?\s+(.+)$|^(?:search|look up|find)\s+(.+?)\s+(?:on|in)\s+(?:instagram|insta)$/.exec(t);
+  if (m) {
+    let q = String(m[1] || m[2] || '').replace(/\b(reels?|videos?|posts?|pages?)\b/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!q) return 'What should I search for on Instagram, sir?';
+    const tag = q.replace(/ /g, '');
+    try { await Linking.openURL('https://www.instagram.com/explore/tags/' + encodeURIComponent(tag) + '/'); } catch (e) { return 'I could not open Instagram, sir.'; }
+    return 'Opening Instagram posts for ' + q + ', sir.';
+  }
   m = /^(?:tap|click|press|select)(?: on)?\s+(.+)$/.exec(t);
   if (m) return phone('tap_text', m[1]);
   m = /^type\s+(.+)$/.exec(t);
@@ -522,7 +539,7 @@ const SHIM = `(function(){
 
   var NAT=/\\b(flash ?light|torch|volume|louder|quieter|mute (the )?(phone|sound|volume)|find my phone|ring my phone|stop ringing|remind me|set (a )?(timer|alarm)|briefing|brief me|good (morning|afternoon|evening)|(read|check|any|old|older|previous|recent|new|unread|what about)[a-z ]{0,20}(messages|messgaes|texts|whatsapp)|wi-?fi|bluetooth|brightness|airplane mode|voicemail|test alert|reply to|decline (the )?call|reject (the )?call|answer (the )?call|go home|go back|recent apps)\\b|^(call|text|whatsapp|instagram|insta|approve|trust|untrust) [a-z]|^(send|cancel|confirm)( it)?$/i;
 
-  var MSG=/^(?:(?:hey |ok |okay )?jarvis[,.:!?]?\\s*)?(?:(?:(?:open|launch|start)\\s+(?:the\\s+)?)?(?:whats ?app|instagram|insta)\\s+(?:and\\s+)?(?:text|message|msg|dm|send)\\b.+|(?:text|message|msg|dm|send(?: a)?(?: message| text)?(?: to)?)\\s+.+\\s+on\\s+(?:whats ?app|instagram|insta)|(?:open\\s+)?(?:google|youtube)\\s+(?:and\\s+)?(?:search|look up|find)\\b.+|(?:search|look up)\\s+.+\\s+on\\s+(?:google|youtube))$/i;
+  var MSG=/^(?:(?:hey |ok |okay )?jarvis[,.:!?]?\\s*)?(?:(?:(?:open|launch|start)\\s+(?:the\\s+)?)?(?:whats ?app|instagram|insta)\\s+(?:and\\s+)?(?:text|message|msg|dm|send)\\b.+|(?:text|message|msg|dm|send(?: a)?(?: message| text)?(?: to)?)\\s+.+\\s+on\\s+(?:whats ?app|instagram|insta)|(?:open\\s+)?(?:google|youtube)\\s+(?:and\\s+)?(?:search|look up|find)\\b.+|(?:open\\s+)?(?:instagram|insta)\\s+(?:and\\s+)?(?:search|look up|find)\\b.+|(?:search|look up|find)\\s+.+\\s+(?:on|in)\\s+(?:instagram|insta)|(?:read|tell me|what.?s on|what is on|what does)\\s*(?:me\\s+)?(?:my |the |this )?(?:screen|page)(?: say)?|what does this (?:say|show)|read this(?: out)?|(?:search|look up)\\s+.+\\s+on\\s+(?:google|youtube))$/i;
   var sentM={}, _jl;
   try{ Object.defineProperty(window,'__jLocal',{configurable:true,get:function(){return _jl;},set:function(f){ _jl=function(e,i){ try{ var t=String(e==null?'':e).trim().replace(/^(?:hey |ok |okay )?jarvis[,.:!?]?\\s*/i,'').replace(/[.!]+$/,''); if(MSG.test(t)){ var nw=Date.now(); if(!(sentM[t]&&nw-sentM[t]<20000)){ sentM[t]=nw; window.ReactNativeWebView.postMessage(JSON.stringify({t:'cmd',text:t})); return {reply:'On it, sir.',speech:'On it, sir.',actions:[],source:'local'}; } } }catch(x){} return typeof f==='function'?f.apply(this,arguments):null; }; }}); }catch(e){}
   window.__lt=[]; try{ new PerformanceObserver(function(l){ l.getEntries().forEach(function(e){ window.__lt.push(Math.round(e.duration)); if(window.__lt.length>200) window.__lt.shift(); }); }).observe({entryTypes:['longtask']}); }catch(e){}
@@ -648,12 +665,17 @@ export default function App() {
     if (w) cmd = text.slice(w.index + w[0].length).replace(/^[\s,.:!-]+/, '');
     else if (awaiting.current || pendingSms || pendingReply || pendingIg || (Date.now() < followUntil && text.trim().length > 2)) cmd = text;
     else return;
-    if (!cmd) { awaiting.current = true; setStatus('Yes, sir?'); say('Yes, sir?'); return; }
+    if (!cmd) { awaiting.current = true; setStatus('Yes, sir?'); say(w && AGENT_WAKE.test(w[0].trim()) ? 'Yes, Boss?' : 'Yes, sir?'); return; }
     awaiting.current = false;
     setStatus('Heard: ' + cmd);
     const reply = await nativeCommand(cmd);
     if (reply) say(reply);
-    else if (web.current) web.current.injectJavaScript(injectChat(cmd));
+    else if (web.current) {
+      // an agent name used as the wake word sends the task to that agent (ULTRON / EDITH / FRIDAY)
+      const ag = w && AGENT_WAKE.exec(w[0].trim());
+      const who = ag ? (/friday/i.test(ag[0]) ? 'FRIDAY' : ag[0].toUpperCase()) : '';
+      web.current.injectJavaScript(injectChat(who ? who + ', ' + cmd : cmd));
+    }
   });
   useSpeechRecognitionEvent('error', (e) => {
     if (mode.current === 'web') { send('error', { error: e.error || 'unknown' }); return; }
